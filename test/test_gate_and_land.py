@@ -226,7 +226,7 @@ def run(results: Results) -> None:
         # Simulate another commit landing on origin/main right after checkout:
         # create a second clone and push to origin/main, while repo stays at old HEAD.
         other = repo.work / "other"
-        subprocess.run(["git", "clone", "-q", str(repo.origin), str(other)], check=True)
+        subprocess.run(["git", "clone", "-q", "-b", "main", str(repo.origin), str(other)], check=True)
         subprocess.run(["git", "config", "user.email", "h@h"], cwd=other, check=True)
         subprocess.run(["git", "config", "user.name", "h"], cwd=other, check=True)
         (other / "README.md").write_text("concurrent commit\n")
