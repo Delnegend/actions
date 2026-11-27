@@ -1,6 +1,9 @@
 name: Auto-merge bot branches
 
-# Reusable auto-merge workflow for bot PRs.
+# Reusable auto-merge workflow for bot PRs (such as Dependabot).
+# Preferred trigger: `on.workflow_run` (workflows: [CI], types: [completed]),
+# which waits for all of CI to pass and avoids the Dependabot label race.
+# Legacy `on.pull_request` callers remain supported during migration.
 
 on:
   workflow_call:
@@ -10,15 +13,50 @@ on:
         type: string
         default: ""
 
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
   automerge:
     if: >-
-      contains(github.event.pull_request.labels.*.name, 'dependencies') ||
-      (inputs.extra-head-prefix != '' && startsWith(github.head_ref, inputs.extra-head-prefix))
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'pull_request' &&
+       (contains(github.event.pull_request.labels.*.name, 'dependencies') ||
+        (inputs.extra-head-prefix != '' && startsWith(github.head_ref, inputs.extra-head-prefix))))
     runs-on: ubuntu-slim
     steps:
-      - name: Enable auto-merge and rebase
-        run: gh pr merge --auto --rebase "$PR_URL"
+      - name: Merge tested PR after CI passes
+        if: github.event_name == 'workflow_run'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          EXTRA_PREFIX: ${{ inputs.extra-head-prefix }}
+        run: |
+          set -euo pipefail
+          pr=$(gh api "repos/$GH_REPO/commits/$TESTED_SHA/pulls" --jq '
+            [.[] | select(
+              .state == "open" and
+              .base.ref == "main" and
+              .head.repo.full_name == env.GH_REPO and
+              .head.sha == env.TESTED_SHA and
+              (
+                ([.labels[].name] | index("dependencies") != null) or
+                (env.EXTRA_PREFIX != "" and (.head.ref | startswith(env.EXTRA_PREFIX)))
+              )
+            ) | .number] | first // empty')
+          if [ -n "$pr" ]; then
+            gh pr merge "$pr" --rebase --match-head-commit "$TESTED_SHA"
+          fi
+
+      - name: Enable auto-merge and rebase (legacy pull_request trigger)
+        if: github.event_name == 'pull_request'
+        shell: bash
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ github.token }}
+        run: gh pr merge --auto --rebase "$PR_URL"

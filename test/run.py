@@ -15,10 +15,12 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from harness import Results  # noqa: E402
+import test_gate_and_land  # noqa: E402
 import test_package_artifact  # noqa: E402
 import test_resolve_release  # noqa: E402
 
 SUITES = {
+    "gate-and-land": test_gate_and_land.run,
     "resolve-release": test_resolve_release.run,
     "package-artifact": test_package_artifact.run,
 }

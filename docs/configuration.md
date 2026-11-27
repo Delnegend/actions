@@ -9,6 +9,7 @@ order the release pipeline uses them.
 - [`package-artifact`](#package-artifact): builds the archive for one target.
 - [`publish-release`](#publish-release): publishes the release.
 - [`cargo-cooldown`](#cargo-cooldown): checks the publish quarantine is enforceable.
+- [`gate-and-land`](#gate-and-land): dispatches CI on a temp branch and fast-forwards main when green.
 - [`docker-build-push`](#docker-build-push): builds and pushes a container image.
 - [`common-configs`](#common-configs): checks tracked Rust and Bun settings.
 
@@ -313,6 +314,33 @@ Gate for scheduled upgrades: reports whether the installed Cargo enforces
   run: cargo update
 ```
 
+## gate-and-land
+
+Commits tracked working-tree changes onto a temporary branch, dispatches the
+repository's CI workflow via `workflow_dispatch` (bypassing GitHub's permanent
+approval gate on `GITHUB_TOKEN`-created pull requests), and fast-forwards the
+base branch once CI passes. Deletes the temporary branch after landing, refuses
+to push if the base branch moved while CI ran, and opens (or updates) a pull
+request linking the failed CI run only when CI fails.
+
+| Input | Default | Description |
+|---|---|---|
+| `branch` | `deps/automatic` | Temporary branch pushed for CI verification. |
+| `base` | `main` | Target branch to fast-forward once CI passes. |
+| `commit-message` | `chore(deps): upgrade dependencies` | Commit message for the automated update. |
+| `ci-workflow` | `""` | CI workflow filename to dispatch (auto-detects `ci.yml` or `ci.yaml`). |
+| `pr-title` | `""` | Failure PR title (defaults to `commit-message`). |
+| `pr-body` | automated text | Failure PR body (the failed CI run URL is appended). |
+| `pr-label` | `dependencies` | Label applied to a failure PR (empty to skip). |
+| `token` | `""` | GitHub token for `gh` calls (defaults to `github.token`). |
+
+Outputs: `outcome` (`no-change`, `landed`, `stale-base`, or `ci-failed`) and
+`run-url`.
+
+Requirements: the caller workflow must grant `actions: write`, `contents: write`,
+and `pull-requests: write`, and the target CI workflow must define
+`on.workflow_dispatch`.
+
 ## docker-build-push
 
 Builds a container image with Buildx and pushes it (or loads it locally for
@@ -354,8 +382,8 @@ Called as a job, so each of their runs is a separate set of status checks.
 
 | Workflow | Purpose |
 |---|---|
-| `reusable-auto-merge.yml` | Auto-merges dependency PRs (dependabot-style `dependencies` label, optional `extra-head-prefix`), and optionally `release/` branches. |
-| `reusable-deps-update.yml` | Opens weekly dependency-upgrade PRs behind the publish quarantine. Every toolchain is opt-in: a caller names the ones it wants (`cargo`, `bun`, `bun-dir`; bun at `latest`), and what it does not name is not touched. |
+| `reusable-auto-merge.yml` | Auto-merges bot PRs (such as Dependabot with the `dependencies` label, plus optional `extra-head-prefix`). Preferred caller trigger is `on.workflow_run` (`workflows: [CI]`, `types: [completed]`) so merges always wait for CI to pass and avoid the Dependabot label race. Legacy `on.pull_request` callers remain supported. |
+| `reusable-deps-update.yml` | Runs daily dependency upgrades behind the 14-day publish quarantine (`cargo`, `bun`, `bun-dir`) and finishes with `gate-and-land`: dispatches CI on `deps/automatic` and lands straight on `main` when green, opening a PR only if CI fails. Callers must grant `actions: write`, `contents: write`, and `pull-requests: write`. |
 | `scan.yml` | Runs the security scans (gitleaks, actionlint, semgrep, trivy, osv), common-facade, and a check that every `docs/**/*.md` file is referenced in `README.md`. Every scan runs by default; `exclude` opts out of security scans. Trivy always runs the full `vuln,misconfig,secret` set; a repo-root `osv-scanner.toml`, when present, is used as the quarantine config automatically. |
 
 The first two replace the former copy-pasted `auto-merge.yml` / `deps.yml`

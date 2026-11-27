@@ -1,0 +1,66 @@
+name: gate-and-land
+description: >-
+  Commit tracked changes on a temporary branch, dispatch CI via
+  workflow_dispatch, and fast-forward onto the base branch once CI passes.
+  Opens or updates a pull request only when CI fails.
+
+inputs:
+  branch:
+    description: Temporary branch name for CI verification.
+    required: false
+    default: "deps/automatic"
+  base:
+    description: Target branch to fast-forward once CI passes.
+    required: false
+    default: "main"
+  commit-message:
+    description: Commit message for the automated update.
+    required: false
+    default: "chore(deps): upgrade dependencies"
+  ci-workflow:
+    description: >-
+      CI workflow filename to dispatch (auto-detects ci.yml or ci.yaml when
+      omitted).
+    required: false
+    default: ""
+  pr-title:
+    description: Pull request title when CI fails (defaults to commit-message).
+    required: false
+    default: ""
+  pr-body:
+    description: Pull request body when CI fails (the failed CI run URL is appended).
+    required: false
+    default: "Automated daily upgrade. Versions published less than 14 days ago were filtered out by the package manager."
+  pr-label:
+    description: Label to apply to a failure pull request (empty to skip).
+    required: false
+    default: "dependencies"
+  token:
+    description: GitHub token for dispatching CI and opening a failure PR (defaults to github.token).
+    required: false
+    default: ""
+
+outputs:
+  outcome:
+    description: Result of the run (no-change, landed, stale-base, or ci-failed).
+    value: ${{ steps.land.outputs.outcome }}
+  run-url:
+    description: URL of the dispatched CI run, if one ran.
+    value: ${{ steps.land.outputs.run-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Gate on CI and land
+      id: land
+      shell: bash
+      env:
+        BRANCH: ${{ inputs.branch }}
+        BASE: ${{ inputs.base }}
+        COMMIT_MESSAGE: ${{ inputs.commit-message }}
+        CI_WORKFLOW: ${{ inputs.ci-workflow }}
+        PR_TITLE: ${{ inputs.pr-title }}
+        PR_BODY: ${{ inputs.pr-body }}
+        PR_LABEL: ${{ inputs.pr-label }}
+        GH_TOKEN: ${{ inputs.token || github.token }}
+      run: python3 "$GITHUB_ACTION_PATH/gate-and-land.py"

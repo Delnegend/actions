@@ -43,6 +43,7 @@ pipeline uses. Resolve `v1` to its commit with `git rev-parse 'v1^{commit}'`.
 | [`package-artifact`](package-artifact/action.yml) | Stages, archives and uploads one build artifact under a consistent name. |
 | [`publish-release`](publish-release/action.yml) | Downloads the build artifacts and publishes the GitHub release. |
 | [`cargo-cooldown`](cargo-cooldown/action.yml) | Checks that the installed Cargo enforces the 14-day publish quarantine. |
+| [`gate-and-land`](gate-and-land/action.yml) | Pushes tracked changes to a temp branch, dispatches CI, and lands straight on main when CI passes (opening a PR only on failure). |
 | [`docker-build-push`](docker-build-push/action.yml) | Builds a container image with Buildx and pushes it, or loads it locally. |
 | [`common-configs`](common-configs/action.yml) | Checks Rust lint and release settings and Bun dependency quarantine. |
 
@@ -51,8 +52,8 @@ separate set of status checks.
 
 | Workflow | Purpose |
 |---|---|
-| [`reusable-auto-merge`](.github/workflows/reusable-auto-merge.yml) | Auto-merges dependency PRs, and optionally `release/` branches. |
-| [`reusable-deps-update`](.github/workflows/reusable-deps-update.yml) | Opens weekly dependency-upgrade PRs behind the publish quarantine. |
+| [`reusable-auto-merge`](.github/workflows/reusable-auto-merge.yml) | Auto-merges bot PRs (such as Dependabot) after CI passes, and optionally `release/` branches. |
+| [`reusable-deps-update`](.github/workflows/reusable-deps-update.yml) | Runs daily dependency upgrades behind the 14-day publish quarantine, dispatches CI, and lands directly on main when green. |
 | [`scan`](.github/workflows/scan.yml) | Runs security scans, configuration checks, common-facade, and documentation reference checks. |
 
 ## Highlights

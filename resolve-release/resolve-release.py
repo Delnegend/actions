@@ -33,7 +33,7 @@ import subprocess
 import sys
 
 BOT_NAME = "github-actions[bot]"
-BOT_EMAIL = "actions@users.noreply.github.com"
+BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
 SHA_RE = re.compile(r"[0-9a-f]{7,64}")
 TAG_RE = re.compile(r"v\d+\.\d+\.\d+")

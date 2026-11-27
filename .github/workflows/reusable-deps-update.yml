@@ -1,6 +1,8 @@
 name: Dependency updates (reusable)
 
 # Reusable dependency update workflow with 14-day publish quarantine.
+# Pushes updates to a temporary branch, dispatches CI via workflow_dispatch,
+# and fast-forwards main once CI passes. Opens a PR only when CI fails.
 
 on:
   workflow_call:
@@ -19,6 +21,7 @@ on:
         default: "."
 
 permissions:
+  actions: write
   contents: write
   pull-requests: write
 
@@ -26,6 +29,7 @@ jobs:
   update:
     name: Upgrade dependencies
     runs-on: ubuntu-slim
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -49,38 +53,5 @@ jobs:
         working-directory: ${{ inputs.bun-dir }}
         run: bun update
 
-      - name: Detect whether anything changed
-        id: diff
-        run: |
-          if git diff --quiet; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Ensure the dependencies label exists
-        if: steps.diff.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh label create dependencies --force --color 0366d6 --description "Dependency updates"
-
-      - name: Open upgrade PR
-        if: steps.diff.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "actions@users.noreply.github.com"
-          git checkout -B deps/automatic
-          git add -u
-          git commit -m "chore(deps): upgrade dependencies"
-          git push --force origin deps/automatic
-          if [ "$(gh pr list --state open --base main --head deps/automatic --json number --jq 'length')" -gt 0 ]; then
-            echo "the push updated the existing upgrade PR"
-          else
-            gh pr create --base main --head deps/automatic \
-              --label dependencies \
-              --title "chore(deps): upgrade dependencies" \
-              --body "Automated daily upgrade. Versions published less than 14 days ago were filtered out by the package manager."
-          fi
+      - name: Gate on CI and land on main
+        uses: Delnegend/actions/gate-and-land@main  # nosemgrep
