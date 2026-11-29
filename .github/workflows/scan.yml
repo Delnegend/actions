@@ -243,7 +243,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
       - name: Check README and licenses
-        uses: Delnegend/common-facade@b8c1874cce92affae8a954bbeab3d4a8ec97b55d # main
+        uses: Delnegend/common-facade@140b4e9f1f74af774245fc2c5de5c749aba36970 # main
 
   docs-references:
     name: Documentation references
