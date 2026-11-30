@@ -205,7 +205,7 @@ def main():
     pr_title = env("PR_TITLE").strip() or commit_message
     pr_body = env(
         "PR_BODY",
-        "Automated daily upgrade. Versions published less than 14 days ago were filtered out by the package manager.",
+        "Automated daily upgrade. Versions published within the cooldown period were filtered out by the package manager.",
     )
     pr_label = env("PR_LABEL", "dependencies").strip()
     repo = env("GITHUB_REPOSITORY").strip()

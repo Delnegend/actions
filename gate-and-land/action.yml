@@ -30,7 +30,7 @@ inputs:
   pr-body:
     description: Pull request body when CI fails (the failed CI run URL is appended).
     required: false
-    default: "Automated daily upgrade. Versions published less than 14 days ago were filtered out by the package manager."
+    default: "Automated daily upgrade. Versions published within the cooldown period were filtered out by the package manager."
   pr-label:
     description: Label to apply to a failure pull request (empty to skip).
     required: false

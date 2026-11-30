@@ -1,6 +1,6 @@
 name: Dependency updates (reusable)
 
-# Reusable dependency update workflow with 14-day publish quarantine.
+# Reusable dependency update workflow with publish quarantine (7+ days).
 # Pushes updates to a temporary branch, dispatches CI via workflow_dispatch,
 # and fast-forwards main once CI passes. Opens a PR only when CI fails.
 
@@ -37,13 +37,12 @@ jobs:
         if: inputs.cargo
 
       # Tracks current repository cargo-cooldown release.
-      - uses: Delnegend/actions/cargo-cooldown@main  # nosemgrep
+      - name: Upgrade Cargo dependencies (cooldown in .cargo/config.toml)
+        uses: Delnegend/actions/cargo-cooldown@main  # nosemgrep
         id: cargo-cooldown
         if: inputs.cargo
-
-      - name: Upgrade Cargo dependencies (cooldown in .cargo/config.toml)
-        if: inputs.cargo && steps.cargo-cooldown.outputs.enforced == 'true'
-        run: cargo update
+        with:
+          update: "true"
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         if: inputs.bun

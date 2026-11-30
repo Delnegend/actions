@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -33,8 +34,23 @@ CLIPPY_DENIED_LINTS = (
     'as_conversions',
 )
 
-# Bun uses seconds for its package release age: 14 days.
-BUN_MINIMUM_RELEASE_AGE = 1209600
+# Minimum package release age for both Cargo and Bun: 7 days.
+MINIMUM_RELEASE_AGE_SECONDS = 604800
+CARGO_AGE_UNITS = {
+    'second': 1,
+    'seconds': 1,
+    'minute': 60,
+    'minutes': 60,
+    'hour': 3600,
+    'hours': 3600,
+    'day': 86400,
+    'days': 86400,
+    'week': 604800,
+    'weeks': 604800,
+    'month': 2592000,
+    'months': 2592000,
+}
+CARGO_AGE_PATTERN = re.compile(r'^([0-9]+)\s+(seconds?|minutes?|hours?|days?|weeks?|months?)$')
 REQUIREMENTS = {
     'clippy.toml': {
         ('allow-unwrap-in-tests',): True,
@@ -43,11 +59,20 @@ REQUIREMENTS = {
         ('allow-indexing-slicing-in-tests',): True,
     },
     '.cargo/config.toml': {
-        ('registry', 'global-min-publish-age'): '14 days',
         ('resolver', 'incompatible-publish-age'): 'deny',
     },
 }
 MISSING = object()
+
+
+def parse_cargo_age_seconds(value):
+    if type(value) is not str:
+        return None
+    match = CARGO_AGE_PATTERN.fullmatch(value.strip())
+    if not match:
+        return None
+    amount, unit = int(match.group(1)), match.group(2)
+    return amount * CARGO_AGE_UNITS[unit]
 
 
 def escape(value, property_value=False):
@@ -121,6 +146,13 @@ class Scanner:
                 if type(actual) is not type(expected) or actual != expected:
                     display = '<missing>' if actual is MISSING else repr(actual)
                     self.error(path, f'{".".join(keys)}: actual {display}; expected {expected!r}')
+            if name == '.cargo/config.toml':
+                registry = config.get('registry', {})
+                age = registry.get('global-min-publish-age', MISSING) if isinstance(registry, dict) else MISSING
+                seconds = parse_cargo_age_seconds(age)
+                if seconds is None or seconds < MINIMUM_RELEASE_AGE_SECONDS:
+                    display = '<missing>' if age is MISSING else repr(age)
+                    self.error(path, f'registry.global-min-publish-age: actual {display}; expected duration >= "7 days"')
         for path in sorted(tracked):
             if path.is_symlink():
                 continue
@@ -184,9 +216,9 @@ class Scanner:
                 continue
             install = config.get('install', {})
             age = install.get('minimumReleaseAge', MISSING) if isinstance(install, dict) else MISSING
-            if type(age) is not int or age < BUN_MINIMUM_RELEASE_AGE:
+            if type(age) is not int or age < MINIMUM_RELEASE_AGE_SECONDS:
                 actual = '<missing>' if age is MISSING else repr(age)
-                self.error(path, f'install.minimumReleaseAge: actual {actual}; expected integer >= {BUN_MINIMUM_RELEASE_AGE} seconds')
+                self.error(path, f'install.minimumReleaseAge: actual {actual}; expected integer >= {MINIMUM_RELEASE_AGE_SECONDS} seconds')
             exclusions = install.get('minimumReleaseAgeExcludes', []) if isinstance(install, dict) else []
             if exclusions:
                 print(f'::notice file={escape(path.relative_to(self.root).as_posix(), True)}::'

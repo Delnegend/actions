@@ -1,9 +1,16 @@
 name: cargo-cooldown
 description: >-
-  Check that the installed Cargo enforces the 14-day publish quarantine
-  (`registry.global-min-publish-age`, stable from Cargo 1.100). Older
-  toolchains ignore the key silently, so upgrading with one would pull
-  versions with no quarantine at all.
+  Check that the installed Cargo enforces the publish quarantine
+  (`registry.global-min-publish-age`, stable from Cargo 1.100), and optionally
+  run `cargo update` without downgrading already-locked registry crates.
+
+inputs:
+  update:
+    description: >-
+      When 'true' and cooldown enforcement is supported, run `cargo update` and
+      restore any registry crate whose version was rolled backward by the cooldown.
+    required: false
+    default: "false"
 
 outputs:
   enforced:
@@ -24,7 +31,15 @@ runs:
         minor="${version#*.}"; minor="${minor%%.*}"
         if [ "$major" -eq 1 ] && [ "$minor" -lt 100 ]; then
           echo "enforced=false" >> "$GITHUB_OUTPUT"
-          echo "::warning::cargo ${version} ignores registry.global-min-publish-age (stable from 1.100); no Cargo upgrade was made, so nothing lands without the 14-day quarantine"
+          echo "::warning::cargo ${version} ignores registry.global-min-publish-age (stable from 1.100); no Cargo upgrade was made, so nothing lands without the publish quarantine"
         else
           echo "enforced=true" >> "$GITHUB_OUTPUT"
         fi
+
+    - name: Upgrade Cargo dependencies without downgrades
+      if: inputs.update == 'true' && steps.gate.outputs.enforced == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        cargo update
+        python3 "$GITHUB_ACTION_PATH/restore-downgrades.py"

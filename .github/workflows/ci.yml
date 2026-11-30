@@ -35,4 +35,6 @@ jobs:
         run: ./test/run.py
       - name: Test Rust configuration scan
         shell: bash
-        run: python3 -m unittest discover -s common-configs -p 'test_*.py'
+        run: |
+          python3 -m unittest discover -s common-configs -p 'test_*.py'
+          python3 -m unittest discover -s cargo-cooldown -p 'test_*.py'

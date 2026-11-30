@@ -27,7 +27,7 @@ class ConfigScanTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.git('init', '-q')
         self.write('clippy.toml', 'allow-unwrap-in-tests = true\nallow-expect-in-tests = true\nallow-panic-in-tests = true\nallow-indexing-slicing-in-tests = true\n')
-        self.write('.cargo/config.toml', '[registry]\nglobal-min-publish-age = "14 days"\n[resolver]\nincompatible-publish-age = "deny"\n')
+        self.write('.cargo/config.toml', '[registry]\nglobal-min-publish-age = "7 days"\n[resolver]\nincompatible-publish-age = "deny"\n')
 
     def git(self, *args):
         return subprocess.run(['git', '-C', str(self.root), *args], check=True, capture_output=True)
@@ -100,7 +100,9 @@ class ConfigScanTests(unittest.TestCase):
             ('clippy.toml', 'allow-expect-in-tests', 'false'),
             ('clippy.toml', 'allow-panic-in-tests', 'false'),
             ('clippy.toml', 'allow-indexing-slicing-in-tests', 'false'),
-            ('.cargo/config.toml', 'global-min-publish-age', '"7 days"'),
+            ('.cargo/config.toml', 'global-min-publish-age', '"6 days"'),
+            ('.cargo/config.toml', 'global-min-publish-age', '"7d"'),
+            ('.cargo/config.toml', 'global-min-publish-age', '604800'),
             ('.cargo/config.toml', 'incompatible-publish-age', '"allow"'),
         )
         for path, key, bad in cases:
@@ -138,9 +140,9 @@ class ConfigScanTests(unittest.TestCase):
         result = self.run_scan()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('nested/bunfig.toml', result.stdout)
-        for content in ('[install]\nminimumReleaseAge = 1209599\n',
+        for content in ('[install]\nminimumReleaseAge = 604799\n',
                         '[install]\nminimumReleaseAge = true\n',
-                        '[install]\nminimumReleaseAge = "1209600"\n',
+                        '[install]\nminimumReleaseAge = "604800"\n',
                         '[install]\n', '[bad'):
             with self.subTest(content=content):
                 self.write('nested/bunfig.toml', content)
@@ -148,8 +150,17 @@ class ConfigScanTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('nested/bunfig.toml', result.stdout)
                 self.assertIn('cannot read or parse' if content == '[bad' else 'minimumReleaseAge', result.stdout)
-        self.write('nested/bunfig.toml', '[install]\nminimumReleaseAge = 1209600\n')
-        self.assert_pass(self.run_scan())
+        for age in (604800, 1209600):
+            with self.subTest(age=age):
+                self.write('nested/bunfig.toml', f'[install]\nminimumReleaseAge = {age}\n')
+                self.assert_pass(self.run_scan())
+
+    def test_cargo_publish_age_accepts_seven_days_and_longer(self):
+        self.package(extra=PROFILE)
+        for value in ('7 days', '14 days', '1 week', '2 weeks', '168 hours', '1 month'):
+            with self.subTest(value=value):
+                self.write('.cargo/config.toml', f'[registry]\nglobal-min-publish-age = "{value}"\n[resolver]\nincompatible-publish-age = "deny"\n')
+                self.assert_pass(self.run_scan())
 
     def test_bun_ignores_untracked_lockfiles_and_node_projects(self):
         self.write('bun.lock', '{}')

@@ -24,8 +24,8 @@ separate set of status checks.
 
 The `scan` workflow runs this check unless `exclude` contains `config-policy`.
 For each tracked `bun.lock` or `bun.lockb`, a tracked `bunfig.toml` beside the
-lockfile must set `[install] minimumReleaseAge` to at least `1209600` seconds
-(14 days). Other settings are allowed. `minimumReleaseAgeExcludes` entries are
+lockfile must set `[install] minimumReleaseAge` to at least `604800` seconds
+(7 days). Other settings are allowed. `minimumReleaseAgeExcludes` entries are
 reported as notices because those packages bypass the quarantine. The check
 does not inspect update commands, other working directories, CLI overrides, or
 global Bun configuration; run dependency updates in the checked directory.
@@ -37,7 +37,7 @@ Repositories with tracked Rust manifests must also track `clippy.toml` and
 `.cargo/config.toml` at the checkout root. `clippy.toml` must set
 `allow-unwrap-in-tests`, `allow-expect-in-tests`, `allow-panic-in-tests`, and
 `allow-indexing-slicing-in-tests` to `true`. `.cargo/config.toml` must set
-`registry.global-min-publish-age` to `"14 days"` and
+`registry.global-min-publish-age` to at least `"7 days"` and
 `resolver.incompatible-publish-age` to `"deny"`. Other settings are allowed.
 
 Each package must declare `pedantic` and `nursery` as `deny` with priority at
@@ -306,12 +306,15 @@ versioned and reviewable, not in a heredoc inside the workflow.
 
 Gate for scheduled upgrades: reports whether the installed Cargo enforces
 `registry.global-min-publish-age` (stable from 1.100). One output, `enforced`.
+When `update: "true"` is passed, it also runs `cargo update` and restores any
+already-locked registry crate that the publish-age cooldown rolled backward
+(such as a fast-tracked security fix).
 
 ```yaml
-- uses: Delnegend/actions/cargo-cooldown@<sha> # v1
+- uses: Delnegend/actions/cargo-cooldown@main  # nosemgrep
   id: cooldown
-- if: steps.cooldown.outputs.enforced == 'true'
-  run: cargo update
+  with:
+    update: "true"
 ```
 
 ## gate-and-land
@@ -383,7 +386,7 @@ Called as a job, so each of their runs is a separate set of status checks.
 | Workflow | Purpose |
 |---|---|
 | `reusable-auto-merge.yml` | Auto-merges bot PRs (such as Dependabot with the `dependencies` label, plus optional `extra-head-prefix`). Preferred caller trigger is `on.workflow_run` (`workflows: [CI]`, `types: [completed]`) so merges always wait for CI to pass and avoid the Dependabot label race. Legacy `on.pull_request` callers remain supported. |
-| `reusable-deps-update.yml` | Runs daily dependency upgrades behind the 14-day publish quarantine (`cargo`, `bun`, `bun-dir`) and finishes with `gate-and-land`: dispatches CI on `deps/automatic` and lands straight on `main` when green, opening a PR only if CI fails. Callers must grant `actions: write`, `contents: write`, and `pull-requests: write`. |
+| `reusable-deps-update.yml` | Runs daily dependency upgrades behind the publish quarantine (7+ days; `cargo`, `bun`, `bun-dir`) without downgrading locked Cargo crates, and finishes with `gate-and-land`: dispatches CI on `deps/automatic` and lands straight on `main` when green, opening a PR only if CI fails. Callers must grant `actions: write`, `contents: write`, and `pull-requests: write`. |
 | `scan.yml` | Runs the security scans (gitleaks, actionlint, semgrep, trivy, osv), common-facade, and a check that every `docs/**/*.md` file is referenced in `README.md`. Every scan runs by default; `exclude` opts out of security scans. Trivy always runs the full `vuln,misconfig,secret` set; a repo-root `osv-scanner.toml`, when present, is used as the quarantine config automatically. |
 
 The first two replace the former copy-pasted `auto-merge.yml` / `deps.yml`
