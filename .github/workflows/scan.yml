@@ -32,9 +32,8 @@ permissions:
   contents: read
 
 jobs:
-  config-policy:
-    name: Rust and Bun configuration policy
-    if: "!contains(inputs.exclude, 'config-policy')"
+  stencil:
+    name: Repository standards (stencil)
     runs-on: ubuntu-latest
     steps:
       - name: Fetch source from Forgejo
@@ -43,35 +42,16 @@ jobs:
         with:
           token: ${{ secrets.forgejo_token }}
           ref: ${{ inputs.ref }}
-          path: source
       - name: Checkout repository
         if: "!inputs.forgejo"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.ref }}
-          path: source
           persist-credentials: false
-      - name: Check workflow revision
-        shell: bash
-        env:
-          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
-          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
-        run: |
-          if [ -z "$WORKFLOW_REPOSITORY" ] || [ -z "$WORKFLOW_SHA" ]; then
-            echo "::error::Reusable workflow repository or revision is missing"
-            exit 1
-          fi
-      - name: Checkout configuration tools
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Run stencil checks
+        uses: Delnegend/stencil@main  # nosemgrep
         with:
-          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
-          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
-          path: config-policy-tools
-          persist-credentials: false
-      - name: Check Rust and Bun configuration
-        uses: ./config-policy-tools/common-configs
-        with:
-          path: source
+          skip: ${{ contains(inputs.exclude, 'config-policy') && 'config-policy' || '' }}
 
   gitleaks:
     name: Secret Scanning (Gitleaks)
@@ -204,70 +184,3 @@ jobs:
           docker run --rm -v "${GITHUB_WORKSPACE}:/src" ghcr.io/google/osv-scanner:latest
           ${{ steps.osv-config.outputs.found == 'true' && '--config=/src/osv-scanner.toml' || '' }}
           --recursive /src
-
-  emdash:
-    name: Check em dashes
-    runs-on: ubuntu-latest
-    steps:
-      - name: Fetch source from Forgejo
-        if: inputs.forgejo
-        uses: Delnegend/actions/twin-checkout@main  # nosemgrep
-        with:
-          token: ${{ secrets.forgejo_token }}
-          ref: ${{ inputs.ref }}
-      - name: Checkout repository
-        if: "!inputs.forgejo"
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.ref }}
-      - name: Search for em dashes
-        run: |
-          if git grep -n -I $'\u2014'; then
-            echo "::error::Em dashes (—) found in tracked files. Use hyphens, colons, or parentheses instead."
-            exit 1
-          fi
-
-  facade:
-    name: README and license (common-facade)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Fetch source from Forgejo
-        if: inputs.forgejo
-        uses: Delnegend/actions/twin-checkout@main  # nosemgrep
-        with:
-          token: ${{ secrets.forgejo_token }}
-          ref: ${{ inputs.ref }}
-      - name: Checkout repository
-        if: "!inputs.forgejo"
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.ref }}
-      - name: Check README and licenses
-        uses: Delnegend/common-facade@140b4e9f1f74af774245fc2c5de5c749aba36970 # main
-
-  docs-references:
-    name: Documentation references
-    runs-on: ubuntu-latest
-    steps:
-      - name: Fetch source from Forgejo
-        if: inputs.forgejo
-        uses: Delnegend/actions/twin-checkout@main  # nosemgrep
-        with:
-          token: ${{ secrets.forgejo_token }}
-          ref: ${{ inputs.ref }}
-      - name: Checkout repository
-        if: "!inputs.forgejo"
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ inputs.ref }}
-      - name: Check documentation references
-        shell: bash
-        run: |
-          missing=0
-          while IFS= read -r -d '' file; do
-            if ! grep -Fq -- "$file" README.md; then
-              echo "::error file=README.md::Missing reference to $file"
-              missing=1
-            fi
-          done < <(if [ -d docs ]; then find docs -type f -name '*.md' -print0; fi)
-          exit "$missing"
