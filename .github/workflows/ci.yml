@@ -36,3 +36,6 @@ jobs:
       - name: Test Cargo cooldown
         shell: bash
         run: python3 -m unittest discover -s cargo-cooldown -p 'test_*.py'
+      - name: Test Bun cooldown
+        shell: bash
+        run: python3 -m unittest discover -s bun-cooldown -p 'test_*.py'

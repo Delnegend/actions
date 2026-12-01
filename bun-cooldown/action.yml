@@ -1,0 +1,52 @@
+name: bun-cooldown
+description: >-
+  Check that the installed Bun enforces the publish quarantine
+  (`install.minimumReleaseAge`, supported from Bun 1.3), and optionally
+  run `bun update` without downgrading already-locked registry packages.
+
+inputs:
+  update:
+    description: >-
+      When 'true' and cooldown enforcement is supported, run `bun update` and
+      restore any registry package whose version was rolled backward by the
+      cooldown.
+    required: false
+    default: "false"
+  working-directory:
+    description: Directory containing `package.json`, `bunfig.toml`, and `bun.lock`.
+    required: false
+    default: "."
+
+outputs:
+  enforced:
+    description: "'true' when bun update is safe to run."
+    value: ${{ steps.gate.outputs.enforced }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check that Bun can enforce the cooldown
+      id: gate
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Skip if Bun < 1.3 (install.minimumReleaseAge unsupported).
+        version="$(bun --version | sed 's/[^0-9.].*//')"
+        major="${version%%.*}"
+        minor="${version#*.}"; minor="${minor%%.*}"
+        if [ "$major" -lt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -lt 3 ]; }; then
+          echo "enforced=false" >> "$GITHUB_OUTPUT"
+          echo "::warning::bun ${version} ignores install.minimumReleaseAge (supported from 1.3); no Bun upgrade was made, so nothing lands without the publish quarantine"
+        else
+          echo "enforced=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Upgrade Bun dependencies without downgrades
+      if: inputs.update == 'true' && steps.gate.outputs.enforced == 'true'
+      shell: bash
+      env:
+        WORKDIR: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        (cd "$WORKDIR" && bun update)
+        python3 "$GITHUB_ACTION_PATH/restore-downgrades.py" "$WORKDIR"

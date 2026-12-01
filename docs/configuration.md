@@ -9,6 +9,7 @@ order the release pipeline uses them.
 - [`package-artifact`](#package-artifact): builds the archive for one target.
 - [`publish-release`](#publish-release): publishes the release.
 - [`cargo-cooldown`](#cargo-cooldown): checks the publish quarantine is enforceable.
+- [`bun-cooldown`](#bun-cooldown): checks the Bun publish quarantine is enforceable and preserves fast-tracked packages.
 - [`gate-and-land`](#gate-and-land): dispatches CI on a temp branch and fast-forwards main when green.
 - [`docker-build-push`](#docker-build-push): builds and pushes a container image.
 
@@ -282,6 +283,24 @@ already-locked registry crate that the publish-age cooldown rolled backward
     update: "true"
 ```
 
+## bun-cooldown
+
+Gate for scheduled upgrades: reports whether the installed Bun enforces
+`install.minimumReleaseAge` (supported from Bun 1.3). One output, `enforced`.
+When `update: "true"` is passed, it also runs `bun update` in
+`working-directory` (default `.`) and restores any already-locked registry
+package that the publish-age cooldown rolled backward (such as a fast-tracked
+security fix) by merging `bunfig.toml`'s `minimumReleaseAgeExcludes` with exact
+`<name>@<version>` exclusions.
+
+```yaml
+- uses: Delnegend/actions/bun-cooldown@main  # nosemgrep
+  id: bun-cooldown
+  with:
+    update: "true"
+    working-directory: frontend
+```
+
 ## gate-and-land
 
 Commits tracked working-tree changes onto a temporary branch, dispatches the
@@ -351,7 +370,7 @@ Called as a job, so each of their runs is a separate set of status checks.
 | Workflow | Purpose |
 |---|---|
 | `reusable-auto-merge.yml` | Auto-merges bot PRs (such as Dependabot with the `dependencies` label, plus optional `extra-head-prefix`). Preferred caller trigger is `on.workflow_run` (`workflows: [CI]`, `types: [completed]`) so merges always wait for CI to pass and avoid the Dependabot label race. Legacy `on.pull_request` callers remain supported. |
-| `reusable-deps-update.yml` | Runs daily dependency upgrades behind the publish quarantine (7+ days; `cargo`, `bun`, `bun-dir`) without downgrading locked Cargo crates, and finishes with `gate-and-land`: dispatches CI on `deps/automatic` and lands straight on `main` when green, opening a PR only if CI fails. Callers must grant `actions: write`, `contents: write`, and `pull-requests: write`. |
+| `reusable-deps-update.yml` | Runs daily dependency upgrades behind the publish quarantine (7+ days; `cargo`, `bun`, `bun-dir`) without downgrading locked Cargo crates or Bun packages, and finishes with `gate-and-land`: dispatches CI on `deps/automatic` and lands straight on `main` when green, opening a PR only if CI fails. Callers must grant `actions: write`, `contents: write`, and `pull-requests: write`. |
 | `scan.yml` | Runs the security scans (gitleaks, actionlint, semgrep, trivy, osv) and `Delnegend/stencil` (facade, Rust/Bun config policy, documentation references, and em-dash checks). Every scan runs by default; `exclude` opts out of security scans or `config-policy`. Trivy always runs the full `vuln,misconfig,secret` set; a repo-root `osv-scanner.toml`, when present, is used as the quarantine config automatically. |
 
 The first two replace the former copy-pasted `auto-merge.yml` / `deps.yml`

@@ -47,10 +47,14 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         if: inputs.bun
 
+      # Tracks current repository bun-cooldown release.
       - name: Upgrade Bun dependencies (cooldown in bunfig.toml)
+        uses: Delnegend/actions/bun-cooldown@main  # nosemgrep
+        id: bun-cooldown
         if: inputs.bun
-        working-directory: ${{ inputs.bun-dir }}
-        run: bun update
+        with:
+          update: "true"
+          working-directory: ${{ inputs.bun-dir }}
 
       - name: Gate on CI and land on main
         uses: Delnegend/actions/gate-and-land@main  # nosemgrep
