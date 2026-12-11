@@ -276,6 +276,12 @@ When `update: "true"` is passed, it also runs `cargo update` and restores any
 already-locked registry crate that the publish-age cooldown rolled backward
 (such as a fast-tracked security fix).
 
+If `cargo update` fails because a fast-tracked crate has no usable version (its
+older releases are yanked and the newer one is still inside the cooldown), the
+action retries with every crate except the ones cargo names as stuck, so those
+stay at their locked version and everything else still upgrades. A warning lists
+the crates it kept. Any other `cargo update` failure still fails the step.
+
 ```yaml
 - uses: Delnegend/actions/cargo-cooldown@main  # nosemgrep
   id: cooldown

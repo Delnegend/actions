@@ -41,5 +41,11 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        cargo update
+        # A fast-tracked crate can make the whole-graph resolve fail (older versions
+        # yanked, newer one still inside the cooldown). Fall back to updating everything except
+        # the stuck crates instead of letting one block every upgrade.
+        if ! cargo update; then
+          echo "::warning::cargo update failed under the cooldown; retrying while keeping stuck crates at their locked versions"
+          python3 "$GITHUB_ACTION_PATH/update-skipping-stuck.py"
+        fi
         python3 "$GITHUB_ACTION_PATH/restore-downgrades.py"
