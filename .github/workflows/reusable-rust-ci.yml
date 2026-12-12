@@ -1,0 +1,116 @@
+name: Rust CI
+
+# Reusable Rust check job: toolchain, optional system packages, cache, tools and
+# Bun, then one verification command (default `just check`). Callers keep their
+# own triggers, concurrency, permissions and `scan` job, and add any extra jobs
+# (Windows checks, container smoke tests) beside this one.
+
+on:
+  workflow_call:
+    inputs:
+      toolchain:
+        description: Rust toolchain (stable, nightly, or a pinned version).
+        type: string
+        default: stable
+      components:
+        description: Comma-separated rustup components.
+        type: string
+        default: clippy, rustfmt
+      targets:
+        description: Comma-separated extra compilation targets.
+        type: string
+        default: ""
+      apt-packages:
+        description: Space-separated Debian packages to install before the build.
+        type: string
+        default: ""
+      tools:
+        description: Tools for taiki-e/install-action (for example `cargo-audit@0.22.2 wasm-pack`).
+        type: string
+        default: ""
+      cache:
+        description: Cache the Rust build with Swatinem/rust-cache. Branches restore main's cache but only main saves it.
+        type: boolean
+        default: false
+      cache-shared-key:
+        description: Cache key shared across jobs. Empty uses the cache action's default.
+        type: string
+        default: ""
+      bun:
+        description: Install Bun and run `bun install --frozen-lockfile` in `bun-dir` first.
+        type: boolean
+        default: false
+      bun-version:
+        description: Bun version. Empty uses the latest.
+        type: string
+        default: ""
+      bun-dir:
+        description: Directory holding the Bun lockfile.
+        type: string
+        default: "."
+      run:
+        description: Verification command, run with bash.
+        type: string
+        default: just check
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Linux build dependencies
+        if: inputs.apt-packages != ''
+        shell: bash
+        env:
+          APT_PACKAGES: ${{ inputs.apt-packages }}
+        run: |
+          sudo apt-get update -qq
+          # shellcheck disable=SC2086 # word splitting of the package list is intended
+          sudo apt-get install -y -qq --no-install-recommends $APT_PACKAGES
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: ${{ inputs.toolchain }}
+          components: ${{ inputs.components }}
+          targets: ${{ inputs.targets }}
+
+      - name: Cache Rust build
+        if: inputs.cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ inputs.cache-shared-key }}
+          # Branches restore main's cache; saving one per branch fills the 10 GB
+          # repository limit and pushes out the release build cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install tools
+        if: inputs.tools != ''
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: ${{ inputs.tools }}
+
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+
+      - name: Setup Bun
+        if: inputs.bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ inputs.bun-version || 'latest' }}
+
+      - name: Install Bun dependencies
+        if: inputs.bun
+        shell: bash
+        working-directory: ${{ inputs.bun-dir }}
+        run: bun install --frozen-lockfile
+
+      - name: Run verification
+        shell: bash
+        env:
+          CI_RUN: ${{ inputs.run }}
+        run: bash -euo pipefail -c "$CI_RUN"

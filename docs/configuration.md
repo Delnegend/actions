@@ -18,6 +18,7 @@ separate set of status checks.
 
 - [`reusable-auto-merge`](#reusable-workflows): auto-merges bot PRs.
 - [`reusable-deps-update`](#reusable-workflows): opens dependency-upgrade PRs.
+- [`reusable-rust-ci`](#reusable-workflows): runs a Rust project's `just check`.
 - [`scan`](#reusable-workflows): runs security scans and `Delnegend/stencil`.
 
 ## resolve-release
@@ -376,9 +377,11 @@ Called as a job, so each of their runs is a separate set of status checks.
 | Workflow | Purpose |
 |---|---|
 | `reusable-auto-merge.yml` | Auto-merges bot PRs (such as Dependabot with the `dependencies` label, plus optional `extra-head-prefix`). Preferred caller trigger is `on.workflow_run` (`workflows: [CI]`, `types: [completed]`) so merges always wait for CI to pass and avoid the Dependabot label race. Legacy `on.pull_request` callers remain supported. |
-| `reusable-deps-update.yml` | Runs daily dependency upgrades behind the publish quarantine (7+ days; `cargo`, `bun`, `bun-dir`) without downgrading locked Cargo crates or Bun packages, and finishes with `gate-and-land`: dispatches CI on `deps/automatic` and lands straight on `main` when green, opening a PR only if CI fails. Callers must grant `actions: write`, `contents: write`, and `pull-requests: write`. |
+| `reusable-deps-update.yml` | Runs daily dependency upgrades behind the publish quarantine (7 days; `cargo`, `bun`, `bun-dir`) without downgrading locked Cargo crates or Bun packages, and finishes with `gate-and-land`: dispatches CI on `deps/automatic` and lands straight on `main` when green, opening a PR only if CI fails. Callers must grant `actions: write`, `contents: write`, and `pull-requests: write`. |
+| `reusable-rust-ci.yml` | Runs the Rust check job: toolchain (`toolchain`, `components`, `targets`), optional system packages (`apt-packages`), build cache (`cache`, `cache-shared-key`), extra tools (`tools`), Bun (`bun`, `bun-version`, `bun-dir`), then one command (`run`, default `just check`). Callers keep their triggers, `concurrency`, `permissions`, `scan` job and any extra jobs (Windows checks, container smoke tests). |
 | `scan.yml` | Runs the security scans (gitleaks, actionlint, semgrep, trivy, osv) and `Delnegend/stencil` (facade, Rust/Bun config policy, documentation references, and em-dash checks). Every scan runs by default; `exclude` opts out of security scans or `config-policy`. Trivy always runs the full `vuln,misconfig,secret` set; a repo-root `osv-scanner.toml`, when present, is used as the quarantine config automatically. |
 
 The first two replace the former copy-pasted `auto-merge.yml` / `deps.yml`
-bodies. Callers keep their triggers and permissions. Dependency update callers
+bodies, and `reusable-rust-ci.yml` replaces the copy-pasted check job in
+`ci.yml`. Callers keep their triggers and permissions. Dependency update callers
 also own concurrency, preventing overlapping updates without locking twice.
