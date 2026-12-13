@@ -49,7 +49,7 @@ if args[:1] == ["api"]:
         if not head_sha:
             # Read pushed branch head from bare origin.
             import subprocess
-            branch = state.get("branch", "deps/automatic")
+            branch = state.get("branch", "deps/automatic-ci")
             out = subprocess.run(
                 ["git", "rev-parse", f"refs/heads/{branch}"],
                 cwd=state["origin"],
@@ -186,6 +186,7 @@ def run(results: Results) -> None:
         rc, output = repo.run(script, **base_env(state_file))
         after_main = remote_head(repo.origin, "main")
         temp_branch = remote_head(repo.origin, "deps/automatic")
+        staging_branch = remote_head(repo.origin, "deps/automatic-ci")
         author_email = subprocess.run(
             ["git", "log", "-1", "--format=%ae", "refs/heads/main"],
             cwd=repo.origin,
@@ -197,6 +198,7 @@ def run(results: Results) -> None:
         results.assert_eq("happy path -> outcome=landed", repo.outputs().get("outcome"), "landed")
         results.assert_eq("happy path -> main advanced", after_main != before_main, True)
         results.assert_eq("happy path -> temp branch deleted", temp_branch, "")
+        results.assert_eq("happy path -> staging branch deleted", staging_branch, "")
         results.assert_eq(
             "happy path -> official github-actions[bot] email",
             author_email,
@@ -215,8 +217,8 @@ def run(results: Results) -> None:
         state = json.loads(state_file.read_text())
         results.assert_eq("ci.yaml auto-detected -> exit 0", rc, 0)
         results.assert_eq(
-            "ci.yaml auto-detected -> dispatched ci.yaml",
-            ["workflow", "run", "ci.yaml", "--ref", "deps/automatic"] in state["calls"],
+            "ci.yaml auto-detected -> dispatched ci.yaml on staging branch",
+            ["workflow", "run", "ci.yaml", "--ref", "deps/automatic-ci"] in state["calls"],
             True,
         )
 
@@ -239,6 +241,7 @@ def run(results: Results) -> None:
         results.assert_eq("stale base -> exit 0", rc, 0)
         results.assert_eq("stale base -> outcome=stale-base", repo.outputs().get("outcome"), "stale-base")
         results.assert_eq("stale base -> main untouched", remote_head(repo.origin, "main"), moved_main)
+        results.assert_eq("stale base -> staging branch deleted", remote_head(repo.origin, "deps/automatic-ci"), "")
 
     # 5. CI failure with no existing PR -> creates failure PR with run link and exits non-zero.
     with GitRepo() as repo:
@@ -249,6 +252,8 @@ def run(results: Results) -> None:
         results.assert_eq("ci failure -> exit non-zero", rc != 0, True)
         results.assert_eq("ci failure -> outcome=ci-failed", repo.outputs().get("outcome"), "ci-failed")
         results.assert_eq("ci failure -> main untouched", remote_head(repo.origin, "main"), before_main)
+        results.assert_eq("ci failure -> failure branch pushed", remote_head(repo.origin, "deps/automatic") != "", True)
+        results.assert_eq("ci failure -> staging branch deleted", remote_head(repo.origin, "deps/automatic-ci"), "")
         results.assert_eq("ci failure -> opened 1 PR", len(state.get("created_prs", [])), 1)
         results.assert_contains(
             "ci failure -> PR body links failed run",
@@ -281,3 +286,23 @@ def run(results: Results) -> None:
         rc, output = repo.run(script, **base_env(state_file))
         results.assert_eq("missing ci workflow -> exit non-zero", rc != 0, True)
         results.assert_contains("missing ci workflow -> explains fix", output, "ci-workflow")
+
+    # 9. Recovery after a previous failure leaves the old PR branch untouched
+    # during CI, then removes it once the new commit lands on main.
+    with GitRepo() as repo:
+        state_file = setup_repo(repo, gh_state={"conclusion": "success"})
+        # Seed an existing remote failure branch from a prior failed run.
+        repo._git("push", "-q", "origin", "HEAD:refs/heads/deps/automatic", cwd=repo.repo)
+        old_pr_sha = remote_head(repo.origin, "deps/automatic")
+        rc, _ = repo.run(script, **base_env(state_file))
+        state = json.loads(state_file.read_text())
+        results.assert_eq("recovery -> exit 0", rc, 0)
+        results.assert_eq("recovery -> outcome=landed", repo.outputs().get("outcome"), "landed")
+        results.assert_eq(
+            "recovery -> dispatched on staging branch, not PR branch",
+            ["workflow", "run", "ci.yml", "--ref", "deps/automatic-ci"] in state["calls"],
+            True,
+        )
+        results.assert_eq("recovery -> old failure branch deleted", remote_head(repo.origin, "deps/automatic"), "")
+        results.assert_eq("recovery -> staging branch deleted", remote_head(repo.origin, "deps/automatic-ci"), "")
+        results.assert_eq("recovery -> main moved past old PR sha", remote_head(repo.origin, "main") != old_pr_sha, True)

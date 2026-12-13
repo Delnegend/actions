@@ -217,11 +217,16 @@ def main():
     appear_timeout = float(env("APPEAR_TIMEOUT", "120"))
     run_timeout = float(env("RUN_TIMEOUT", "2400"))
 
+    # Gate CI on a staging branch that never has an open pull request. Pushing
+    # directly to `branch` while an earlier failure PR is still open triggers a
+    # `pull_request` run held in `action_required`, which GitHub flips to a
+    # 0-job `failure` check suite on the landed commit once the PR closes.
+    staging_branch = f"{branch}-ci"
     base_sha = git("rev-parse", "HEAD").stdout.strip()
 
     git("config", "user.name", BOT_NAME)
     git("config", "user.email", BOT_EMAIL)
-    git("checkout", "-B", branch)
+    git("checkout", "-B", staging_branch)
     git("add", "-u")
     if git_ok("diff", "--staged", "--quiet"):
         print("No staged changes to land.")
@@ -230,27 +235,30 @@ def main():
 
     git("commit", "-m", commit_message)
     commit_sha = git("rev-parse", "HEAD").stdout.strip()
-    git("push", "--force", "origin", f"HEAD:refs/heads/{branch}")
-    print(f"Pushed {commit_sha[:7]} to {branch}; dispatching {ci_workflow}.")
+    git("push", "--force", "origin", f"HEAD:refs/heads/{staging_branch}")
+    print(f"Pushed {commit_sha[:7]} to {staging_branch}; dispatching {ci_workflow}.")
 
     try:
-        gh("workflow", "run", ci_workflow, "--ref", branch)
+        gh("workflow", "run", ci_workflow, "--ref", staging_branch)
     except subprocess.CalledProcessError as e:
+        subprocess.run(["git", "push", "origin", "--delete", staging_branch], check=False)
         detail = e.stderr.strip() or e.stdout.strip()
         fail(
-            f"failed to dispatch {ci_workflow} on {branch} ({detail}); "
+            f"failed to dispatch {ci_workflow} on {staging_branch} ({detail}); "
             "verify the caller grants 'actions: write' and the CI workflow "
             "defines on.workflow_dispatch."
         )
 
     run_id, run_url = wait_for_run(
-        repo, ci_workflow, branch, commit_sha, appear_timeout, poll_interval
+        repo, ci_workflow, staging_branch, commit_sha, appear_timeout, poll_interval
     )
     print(f"Watching CI run {run_id}: {run_url}")
     conclusion, final_url = wait_for_completion(repo, run_id, run_timeout, poll_interval)
     run_url = final_url or run_url
 
     if conclusion != "success":
+        git("push", "--force", "origin", f"{commit_sha}:refs/heads/{branch}")
+        subprocess.run(["git", "push", "origin", "--delete", staging_branch], check=False)
         open_or_update_failure_pr(
             base, branch, pr_title, pr_body, pr_label, conclusion, run_url
         )
@@ -263,6 +271,7 @@ def main():
     git("fetch", "--depth=1", "origin", f"refs/heads/{base}")
     remote_base = git("rev-parse", "FETCH_HEAD").stdout.strip()
     if remote_base != base_sha:
+        subprocess.run(["git", "push", "origin", "--delete", staging_branch], check=False)
         print(
             f"::notice::Base branch '{base}' moved ({base_sha[:7]} -> {remote_base[:7]}) "
             "while CI ran; skipping push so the next run can re-test cleanly."
@@ -271,6 +280,7 @@ def main():
         return
 
     git("push", "origin", f"{commit_sha}:refs/heads/{base}")
+    subprocess.run(["git", "push", "origin", "--delete", staging_branch], check=False)
     subprocess.run(["git", "push", "origin", "--delete", branch], check=False)
     print(f"CI passed ({run_url}); landed {commit_sha[:7]} on {base}.")
     emit(outcome="landed", **{"run-url": run_url})
