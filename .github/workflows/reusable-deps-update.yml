@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
       bun-dir:
-        description: Directory holding package.json/bunfig.toml.
+        description: One or more space-separated directories holding package.json/bunfig.toml.
         type: string
         default: "."
 

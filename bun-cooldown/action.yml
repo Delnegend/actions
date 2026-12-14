@@ -13,7 +13,7 @@ inputs:
     required: false
     default: "false"
   working-directory:
-    description: Directory containing `package.json`, `bunfig.toml`, and `bun.lock`.
+    description: One or more space-separated directories containing `package.json`, `bunfig.toml`, and `bun.lock`.
     required: false
     default: "."
 
@@ -45,8 +45,11 @@ runs:
       if: inputs.update == 'true' && steps.gate.outputs.enforced == 'true'
       shell: bash
       env:
-        WORKDIR: ${{ inputs.working-directory }}
+        WORKDIRS: ${{ inputs.working-directory }}
       run: |
         set -euo pipefail
-        (cd "$WORKDIR" && bun update)
-        python3 "$GITHUB_ACTION_PATH/restore-downgrades.py" "$WORKDIR"
+        # shellcheck disable=SC2086 # word splitting of directory list is intended
+        for dir in $WORKDIRS; do
+          (cd "$dir" && bun update)
+          python3 "$GITHUB_ACTION_PATH/restore-downgrades.py" "$dir"
+        done
