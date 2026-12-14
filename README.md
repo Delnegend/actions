@@ -54,6 +54,7 @@ separate set of status checks.
 |---|---|
 | [`reusable-auto-merge`](.github/workflows/reusable-auto-merge.yml) | Auto-merges bot PRs (such as Dependabot) after CI passes, and optionally `release/` branches. |
 | [`reusable-deps-update`](.github/workflows/reusable-deps-update.yml) | Runs daily dependency upgrades behind the publish quarantine (7 days), dispatches CI, and lands directly on main when green. |
+| [`reusable-release-prepare`](.github/workflows/reusable-release-prepare.yml) | Runs the shared release preparation job (checkout, optional toolchain, semver calculation, and `resolve-release`). |
 | [`reusable-rust-ci`](.github/workflows/reusable-rust-ci.yml) | Runs a Rust project's check job (toolchain, optional system packages, cache, tools, Bun, then `just check` by default). |
 | [`scan`](.github/workflows/scan.yml) | Runs security scans and `Delnegend/stencil` (facade, Rust/Bun config policy, documentation references, and em-dash checks). |
 

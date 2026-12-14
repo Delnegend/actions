@@ -1,0 +1,144 @@
+name: Prepare release
+
+# Reusable release preparation job: checkout full history, set up optional
+# toolchains required by `just version set`, compute next semver, and run
+# `Delnegend/actions/resolve-release`. Callers gate on CI first, then build
+# and publish from this job's outputs.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Empty = ship a new version. SHA = test-build it (no publish). Tag = rebuild it.
+        type: string
+        default: ""
+      dry-run:
+        description: Preview only without mutating tags, commits, or releases.
+        type: boolean
+        default: false
+      rust:
+        description: Rust toolchain needed by `just version set` (empty to skip, or stable / nightly).
+        type: string
+        default: ""
+      cache:
+        description: Restore Swatinem/rust-cache during prepare (never saves).
+        type: boolean
+        default: false
+      cache-shared-key:
+        description: Cache key shared with CI.
+        type: string
+        default: ""
+      bun:
+        description: Install Bun and run `bun install --frozen-lockfile` in `bun-dir`.
+        type: boolean
+        default: false
+      bun-dir:
+        description: Directory holding the Bun lockfile.
+        type: string
+        default: "."
+      pre-run:
+        description: Optional bash command run before resolving the release (for example `just frontend-build`).
+        type: string
+        default: ""
+      fallback-tag:
+        description: Fallback tag for semver-action when no matching tag exists.
+        type: string
+        default: v0.0.0
+      no-version-bump-behavior:
+        description: semver-action noVersionBumpBehavior (`patch` or `silent`).
+        type: string
+        default: patch
+      patch-list:
+        description: Conventional commit types that trigger a patch bump.
+        type: string
+        default: fix, bugfix, perf, refactor, test, tests
+    outputs:
+      ref:
+        description: Resolved git ref to build.
+        value: ${{ jobs.prepare.outputs.ref }}
+      version:
+        description: Resolved version without leading v.
+        value: ${{ jobs.prepare.outputs.version }}
+      publish:
+        description: "'true' when build outputs should be published."
+        value: ${{ jobs.prepare.outputs.publish }}
+      skip:
+        description: "'true' when nothing should be built or on a dry run."
+        value: ${{ jobs.prepare.outputs.skip }}
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Prepare (bump, tag, push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      ref: ${{ steps.resolve.outputs.ref }}
+      version: ${{ steps.resolve.outputs.version }}
+      publish: ${{ steps.resolve.outputs.publish }}
+      skip: ${{ steps.resolve.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          token: ${{ github.token }}
+          persist-credentials: true
+          fetch-depth: 0
+
+      - name: Setup Rust toolchain
+        if: inputs.rust != ''
+        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: ${{ inputs.rust }}
+
+      - name: Cache Rust build
+        if: inputs.cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ inputs.cache-shared-key }}
+          save-if: "false"
+
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+
+      - name: Setup Bun
+        if: inputs.bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Install Bun dependencies
+        if: inputs.bun
+        shell: bash
+        working-directory: ${{ inputs.bun-dir }}
+        run: bun install --frozen-lockfile
+
+      - name: Run pre-release preparation
+        if: inputs.pre-run != ''
+        shell: bash
+        env:
+          PRE_RUN: ${{ inputs.pre-run }}
+        run: bash -euo pipefail -c "$PRE_RUN"
+
+      - name: Calculate Next SemVer
+        id: semver
+        uses: ietf-tools/semver-action@46feaa27e7375da0e3d602721e9fb9573598b880 # v1
+        with:
+          token: ${{ github.token }}
+          fallbackTag: ${{ inputs.fallback-tag }}
+          patchList: ${{ inputs.patch-list }}
+          noNewCommitBehavior: silent
+          noVersionBumpBehavior: ${{ inputs.no-version-bump-behavior }}
+          tagFilter: '^v[0-9]'
+          skipInvalidTags: true
+          maxTagsToFetch: 50
+
+      - name: Bump, tag, and push
+        id: resolve
+        uses: Delnegend/actions/resolve-release@main  # nosemgrep
+        with:
+          ref: ${{ inputs.ref }}
+          dry-run: ${{ inputs.dry-run }}
+          gate-sha: ${{ github.sha }}
+          semver-bump: ${{ steps.semver.outputs.bump }}
+          semver-current: ${{ steps.semver.outputs.current }}
+          semver-next: ${{ steps.semver.outputs.next }}
+          semver-next-strict: ${{ steps.semver.outputs.nextStrict }}
