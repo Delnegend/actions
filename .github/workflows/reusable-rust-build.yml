@@ -1,0 +1,181 @@
+name: Rust Release Build
+
+# Reusable Rust binary build job for Linux-hosted release targets (native gnu,
+# static musl, Windows GNU cross-builds, or `cross` builds). Handles checkout,
+# linker/system dependencies, toolchain, Swatinem/rust-cache, `cargo build`,
+# and `Delnegend/actions/package-artifact`.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to checkout (`needs.prepare.outputs.ref`).
+        type: string
+        required: true
+      version:
+        description: Release version without leading v (`needs.prepare.outputs.version`).
+        type: string
+        required: true
+      name:
+        description: Artifact base name passed to `package-artifact` (for example `stencil`).
+        type: string
+        required: true
+      target:
+        description: Rust target triple (for example `x86_64-unknown-linux-musl`).
+        type: string
+        required: true
+      runs-on:
+        description: GitHub Actions runner label.
+        type: string
+        default: ubuntu-latest
+      toolchain:
+        description: Rust toolchain (`stable`, `nightly`, or a pinned version).
+        type: string
+        default: stable
+      package:
+        description: Optional Cargo package name (`-p <package>`).
+        type: string
+        default: ""
+      bin:
+        description: Optional Cargo binary name (`--bin <bin>`).
+        type: string
+        default: ""
+      source:
+        description: Built binary path to package. Defaults to `target/<target>/release/<bin || package || name>`.
+        type: string
+        default: ""
+      extra:
+        description: Space-separated additional paths to include in the archive.
+        type: string
+        default: ""
+      apt-packages:
+        description: Space-separated Debian packages to install before the build.
+        type: string
+        default: ""
+      use-cross:
+        description: Build with `cross` instead of `cargo` (for C-dependency cross-targets).
+        type: boolean
+        default: false
+      cache:
+        description: Cache the Rust build with Swatinem/rust-cache (enabled by default).
+        type: boolean
+        default: true
+      version-env:
+        description: Optional environment variable name exported with `version` during the build.
+        type: string
+        default: ""
+      pre-build:
+        description: Optional bash command run immediately before building.
+        type: string
+        default: ""
+      locked:
+        description: Pass `--locked` to `cargo build` / `cross build`.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ inputs.target }})
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install Linux build dependencies
+        shell: bash
+        env:
+          APT_PACKAGES: ${{ inputs.apt-packages }}
+          TARGET: ${{ inputs.target }}
+          USE_CROSS: ${{ inputs.use-cross }}
+        run: |
+          set -euo pipefail
+          pkgs="$APT_PACKAGES"
+          if [ "$USE_CROSS" != "true" ]; then
+            case "$TARGET" in
+              x86_64-unknown-linux-musl|aarch64-unknown-linux-musl)
+                pkgs="$pkgs musl-tools"
+                ;;
+              i686-pc-windows-gnu)
+                if ! command -v i686-w64-mingw32-gcc >/dev/null; then
+                  pkgs="$pkgs gcc-mingw-w64-i686"
+                fi
+                ;;
+            esac
+          fi
+          pkgs="$(echo "$pkgs" | xargs)"
+          if [ -n "$pkgs" ]; then
+            sudo apt-get update -qq
+            # shellcheck disable=SC2086 # word splitting of the package list is intended
+            sudo apt-get install -y -qq --no-install-recommends $pkgs
+          fi
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: ${{ inputs.toolchain }}
+          targets: ${{ inputs.target }}
+
+      - name: Cache Rust build
+        if: inputs.cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-${{ inputs.target }}-${{ inputs.package || inputs.bin || inputs.name }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install cross
+        if: inputs.use-cross
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
+        with:
+          tool: cross
+
+      - name: Build binary
+        shell: bash
+        env:
+          BUILD_VERSION: ${{ inputs.version }}
+          TARGET: ${{ inputs.target }}
+          PACKAGE: ${{ inputs.package }}
+          BIN: ${{ inputs.bin }}
+          USE_CROSS: ${{ inputs.use-cross }}
+          LOCKED: ${{ inputs.locked }}
+          VERSION_ENV: ${{ inputs.version-env }}
+          PRE_BUILD: ${{ inputs.pre-build }}
+        run: |
+          set -euo pipefail
+          if [ -n "$VERSION_ENV" ]; then
+            if [[ ! "$VERSION_ENV" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+              echo "::error::Invalid version-env identifier: $VERSION_ENV"
+              exit 1
+            fi
+            export "$VERSION_ENV=$BUILD_VERSION"
+          fi
+          if [ -n "$PRE_BUILD" ]; then
+            bash -euo pipefail -c "$PRE_BUILD"
+          fi
+          if [ "$USE_CROSS" = "true" ]; then
+            cmd=(cross build --release --target "$TARGET")
+          else
+            cmd=(cargo build --release --target "$TARGET")
+          fi
+          if [ "$LOCKED" = "true" ]; then
+            cmd+=(--locked)
+          fi
+          if [ -n "$PACKAGE" ]; then
+            cmd+=(-p "$PACKAGE")
+          fi
+          if [ -n "$BIN" ]; then
+            cmd+=(--bin "$BIN")
+          fi
+          "${cmd[@]}"
+
+      - name: Package artifact
+        uses: Delnegend/actions/package-artifact@main  # nosemgrep
+        with:
+          name: ${{ inputs.name }}
+          version: ${{ inputs.version }}
+          target: ${{ inputs.target }}
+          source: ${{ inputs.source || format('target/{0}/release/{1}', inputs.target, inputs.bin || inputs.package || inputs.name) }}
+          extra: ${{ inputs.extra }}

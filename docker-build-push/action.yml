@@ -31,6 +31,23 @@ inputs:
     description: Registry token for GHCR login on publish (pass secrets.GITHUB_TOKEN; composites cannot read secrets).
     required: false
     default: ""
+  rust-cache:
+    description: >-
+      "'true' persists BuildKit Cargo cache mounts (ids: cargo-registry,
+      cargo-git, cargo-target) via actions/cache and buildkit-cache-dance,
+      and passes BUILD_RUN=<run_id> so the Rust build step populates them."
+    required: false
+    default: "false"
+  rust-target-dir:
+    description: Target directory mounted for `id=cargo-target` inside the Dockerfile build stage.
+    required: false
+    default: "/src/target"
+  rust-image:
+    description: >-
+      Rust builder image ref used to key the BuildKit Cargo cache. Empty
+      auto-detects the first Rust FROM image (expanding ARG defaults) in Dockerfile.
+    required: false
+    default: ""
 
 outputs:
   digest:
@@ -57,7 +74,91 @@ runs:
         echo "image=$image" >> "$GITHUB_OUTPUT"
 
     - name: Set up Docker Buildx
+      id: buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+    - name: Key Rust build mounts
+      id: cargo-key
+      if: inputs.rust-cache == 'true'
+      shell: bash
+      env:
+        INPUT_RUST_IMAGE: ${{ inputs.rust-image }}
+        INPUT_RUST_TARGET_DIR: ${{ inputs.rust-target-dir }}
+        INPUT_BUILD_ARGS: ${{ inputs.build-args }}
+      run: |
+        set -euo pipefail
+        rust_img="$INPUT_RUST_IMAGE"
+        if [ -z "$rust_img" ]; then
+          rust_img="$(python3 - <<'PY'
+        import re
+        from pathlib import Path
+
+        text = Path("Dockerfile").read_text(encoding="utf-8")
+        args = {}
+        for line in text.splitlines():
+            s = line.strip()
+            m = re.match(r'^ARG\s+([A-Za-z_][A-Za-z0-9_]*)=(.+)$', s)
+            if m:
+                args[m.group(1)] = m.group(2).strip().strip('"').strip("'")
+            m = re.match(r'^FROM\s+(?:--\S+\s+)*(\S+)', s, re.IGNORECASE)
+            if m:
+                img = m.group(1)
+                for k, v in args.items():
+                    img = img.replace(f"${{{k}}}", v).replace(f"${k}", v)
+                if "rust" in img.lower():
+                    print(img)
+                    break
+        PY
+          )"
+        fi
+        if [ -n "$rust_img" ] && raw="$(docker buildx imagetools inspect --raw "$rust_img" 2>/dev/null)"; then
+          image_hash="$(printf '%s' "$raw" | sha256sum | cut -c1-12)"
+        else
+          image_hash="$(printf '%s' "${rust_img:-rust}" | sha256sum | cut -c1-12)"
+        fi
+        deps_hash="$(
+          {
+            [ -f Cargo.lock ] && cat Cargo.lock
+            [ -f Cargo.toml ] && grep -v '^version = ' Cargo.toml
+            cat Dockerfile
+          } | sha256sum | cut -c1-16
+        )"
+        cache_map="$(python3 -c '
+        import json, os
+        print(json.dumps({
+            "cargo-mounts/registry": {"target": "/usr/local/cargo/registry", "id": "cargo-registry"},
+            "cargo-mounts/git": {"target": "/usr/local/cargo/git", "id": "cargo-git"},
+            "cargo-mounts/target": {"target": os.environ["INPUT_RUST_TARGET_DIR"], "id": "cargo-target"},
+        }))
+        ')"
+        {
+          echo "prefix=docker-cargo-${RUNNER_OS}-${RUNNER_ARCH}-${image_hash}-"
+          echo "deps=${deps_hash}"
+          echo "cache-map=${cache_map}"
+          echo "build-args<<__BUILD_ARGS_EOF__"
+          if [ -n "$INPUT_BUILD_ARGS" ]; then
+            printf '%s\n' "$INPUT_BUILD_ARGS"
+          fi
+          echo "BUILD_RUN=${GITHUB_RUN_ID}"
+          echo "__BUILD_ARGS_EOF__"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Cache Rust build mounts
+      id: cargo-cache
+      if: inputs.rust-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: cargo-mounts
+        key: ${{ steps.cargo-key.outputs.prefix }}${{ steps.cargo-key.outputs.deps }}
+        restore-keys: ${{ steps.cargo-key.outputs.prefix }}
+
+    - name: Load Rust build mounts into BuildKit
+      if: inputs.rust-cache == 'true'
+      uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
+      with:
+        builder: ${{ steps.buildx.outputs.name }}
+        cache-map: ${{ steps.cargo-key.outputs.cache-map }}
+        skip-extraction: ${{ steps.cargo-cache.outputs.cache-hit }}
 
     - name: Log in to GitHub Container Registry
       if: inputs.publish == 'true'
@@ -79,7 +180,7 @@ runs:
         push: ${{ inputs.publish == 'true' }}
         load: ${{ inputs.publish != 'true' }}
         outputs: ${{ inputs.publish == 'true' && 'type=image,compression=zstd,compression-level=4' || '' }}
-        build-args: ${{ inputs.build-args }}
+        build-args: ${{ inputs.rust-cache == 'true' && steps.cargo-key.outputs.build-args || inputs.build-args }}
         tags: |
           ${{ steps.meta.outputs.image }}:${{ inputs.version }}
           ${{ steps.meta.outputs.image }}:latest
@@ -88,4 +189,4 @@ runs:
           org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           org.opencontainers.image.revision=${{ github.sha }}
         cache-from: type=registry,ref=${{ steps.meta.outputs.image }}:buildcache
-        cache-to: type=registry,ref=${{ steps.meta.outputs.image }}:buildcache,mode=max,image-manifest=true
+        cache-to: ${{ inputs.publish == 'true' && format('type=registry,ref={0}:buildcache,mode=max,image-manifest=true', steps.meta.outputs.image) || '' }}

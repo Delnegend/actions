@@ -21,13 +21,13 @@ on:
         type: string
         default: ""
       cache:
-        description: Restore Swatinem/rust-cache during prepare (never saves).
+        description: Restore Swatinem/rust-cache during prepare when `rust` is set (never saves).
         type: boolean
-        default: false
+        default: true
       cache-shared-key:
-        description: Cache key shared with CI.
+        description: Cache key shared with CI (defaults to `rust-ci`).
         type: string
-        default: ""
+        default: rust-ci
       bun:
         description: Install Bun and run `bun install --frozen-lockfile` in `bun-dir`.
         type: boolean
@@ -93,10 +93,10 @@ jobs:
           toolchain: ${{ inputs.rust }}
 
       - name: Cache Rust build
-        if: inputs.cache
+        if: inputs.rust != '' && inputs.cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: ${{ inputs.cache-shared-key }}
+          shared-key: ${{ inputs.cache-shared-key || 'rust-ci' }}
           save-if: "false"
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4

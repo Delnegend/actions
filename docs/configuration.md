@@ -18,7 +18,10 @@ separate set of status checks.
 
 - [`reusable-auto-merge`](#reusable-workflows): auto-merges bot PRs.
 - [`reusable-deps-update`](#reusable-workflows): opens dependency-upgrade PRs.
+- [`reusable-release-prepare`](#reusable-workflows): runs release semver calculation and tagging.
+- [`reusable-rust-build`](#reusable-workflows): builds and packages Linux-hosted Rust release binaries.
 - [`reusable-rust-ci`](#reusable-workflows): runs a Rust project's `just check`.
+- [`reusable-rust-windows-msi`](#reusable-workflows): builds Windows Rust binaries and WiX v5 MSI installers.
 - [`scan`](#reusable-workflows): runs security scans and `Delnegend/stencil`.
 
 ## resolve-release
@@ -349,7 +352,11 @@ staging (example configs) and post-build asserts stay in the caller.
 | `image` | `""` | Fully qualified image name. Defaults to lowercase `ghcr.io/<repo>`. |
 | `publish` | `"false"` | Pushes on `"true"`, loads locally otherwise. |
 | `target` | `""` | Build stage. The only stage in use is `server` (l4d2). |
+| `build-args` | `""` | Newline-separated `KEY=VALUE` build arguments. |
 | `token` | `""` | Registry token for GHCR login on publish (pass `${{ secrets.GITHUB_TOKEN }}`). |
+| `rust-cache` | `"false"` | `"true"` persists BuildKit Cargo mounts (`cargo-registry`, `cargo-git`, `cargo-target`) via `actions/cache` and `buildkit-cache-dance`, and injects `BUILD_RUN=<run_id>`. |
+| `rust-target-dir` | `"/src/target"` | Target path inside the build stage for `id=cargo-target`. |
+| `rust-image` | `""` | Rust builder image ref used to key the cache (auto-detected from `Dockerfile` when empty). |
 
 ## twin-checkout
 
@@ -378,7 +385,10 @@ Called as a job, so each of their runs is a separate set of status checks.
 |---|---|
 | `reusable-auto-merge.yml` | Auto-merges bot PRs (such as Dependabot with the `dependencies` label, plus optional `extra-head-prefix`). Preferred caller trigger is `on.workflow_run` (`workflows: [CI]`, `types: [completed]`) so merges always wait for CI to pass and avoid the Dependabot label race. Legacy `on.pull_request` callers remain supported. |
 | `reusable-deps-update.yml` | Runs daily dependency upgrades behind the publish quarantine (7 days; `cargo`, `bun`, `bun-dir`) without downgrading locked Cargo crates or Bun packages, and finishes with `gate-and-land`: dispatches CI on `deps/automatic` and lands straight on `main` when green, opening a PR only if CI fails. Callers must grant `actions: write`, `contents: write`, and `pull-requests: write`. |
-| `reusable-rust-ci.yml` | Runs the Rust check job: toolchain (`toolchain`, `components`, `targets`), optional system packages (`apt-packages`), build cache (`cache`, `cache-shared-key`), extra tools (`tools`), Bun (`bun`, `bun-version`, `bun-dir`), then one command (`run`, default `just check`). Callers keep their triggers, `concurrency`, `permissions`, `scan` job and any extra jobs (Windows checks, container smoke tests). |
+| `reusable-release-prepare.yml` | Runs the shared release preparation job (checkout, optional Rust/Bun toolchain, restores `Swatinem/rust-cache` by default when `rust` is set without saving, calculates semver, and calls `resolve-release`). |
+| `reusable-rust-build.yml` | Builds and packages one Linux-hosted Rust release binary (`ref`, `version`, `name`, `target`, optional `runs-on`, `toolchain`, `package`, `bin`, `source`, `extra`, `apt-packages`, `use-cross`, `version-env`, `pre-build`). Auto-installs `musl-tools` or `gcc-mingw-w64-i686`, caches with `Swatinem/rust-cache` (enabled by default), and uploads via `package-artifact`. |
+| `reusable-rust-ci.yml` | Runs the Rust check job: toolchain (`toolchain`, `components`, `targets`), optional system packages (`apt-packages`), build cache (`cache` enabled by default with `cache-shared-key: rust-ci`), extra tools (`tools`), Bun (`bun`, `bun-version`, `bun-dir`), then one command (`run`, default `just check`). Callers keep their triggers, `concurrency`, `permissions`, `scan` job and any extra jobs (Windows checks, container smoke tests). |
+| `reusable-rust-windows-msi.yml` | Builds a Windows Rust binary on `windows-latest` with `Swatinem/rust-cache` (enabled by default), packages a WiX v5 MSI installer (`name`, `wxs`, `arch`, `publish`), and uploads it as `<name>-windows-<arch>-installer`. |
 | `scan.yml` | Runs the security scans (gitleaks, actionlint, semgrep, trivy, osv) and `Delnegend/stencil` (facade, Rust/Bun config policy, documentation references, and em-dash checks). Every scan runs by default; `exclude` opts out of security scans or `config-policy`. Trivy always runs the full `vuln,misconfig,secret` set; a repo-root `osv-scanner.toml`, when present, is used as the quarantine config automatically. |
 
 The first two replace the former copy-pasted `auto-merge.yml` / `deps.yml`
