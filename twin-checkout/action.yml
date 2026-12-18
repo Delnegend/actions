@@ -48,6 +48,27 @@ inputs:
     description: Clone retry attempts before failing.
     required: false
     default: "5"
+  ts_oauth_client_id:
+    description: >-
+      Tailscale OAuth client ID. With ts_oauth_secret, joins the tailnet (ephemeral node) before cloning.
+      Pass the secrets from the caller; leave empty to skip Tailscale entirely.
+    required: false
+    default: ""
+  ts_oauth_secret:
+    description: Tailscale OAuth client secret (pass secrets.TS_OAUTH_SECRET from the caller).
+    required: false
+    default: ""
+  ts_tags:
+    description: Tag(s) for the ephemeral node. Must match the tags on the OAuth client.
+    required: false
+    default: tag:ci
+  ts_server_node:
+    description: >-
+      Tailnet node (MagicDNS name or IP) that serves Forgejo. When set, the Forgejo hostname is pinned
+      to this node's tailnet IP in /etc/hosts, so TLS and URLs stay unchanged but traffic uses the tailnet.
+      Also pinged after joining so an ACL gap fails loudly.
+    required: false
+    default: ""
 
 outputs:
   sha:
@@ -63,6 +84,40 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Join tailnet
+      if: inputs.ts_oauth_client_id != '' && inputs.ts_oauth_secret != ''
+      uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+      with:
+        oauth-client-id: ${{ inputs.ts_oauth_client_id }}
+        oauth-secret: ${{ inputs.ts_oauth_secret }}
+        tags: ${{ inputs.ts_tags }}
+        ping: ${{ inputs.ts_server_node }}
+
+    - name: Route Forgejo through the tailnet
+      if: inputs.ts_oauth_client_id != '' && inputs.ts_oauth_secret != '' && inputs.ts_server_node != ''
+      shell: bash
+      env:
+        IN_NODE: ${{ inputs.ts_server_node }}
+        IN_FJ_REPO: ${{ inputs.fj_repo }}
+        IN_SERVER_URL: ${{ inputs.server_url }}
+      run: |
+        set -euo pipefail
+
+        if [ -n "${IN_FJ_REPO:-}" ]; then
+          FJ="${IN_FJ_REPO#*://}"
+          HOST="${FJ%%/*}"
+        else
+          URL="${IN_SERVER_URL#*://}"
+          HOST="${URL%%/*}"
+        fi
+        HOST="${HOST%%:*}"
+
+        IP="$(tailscale ip -4 "$IN_NODE" | head -n 1)"
+        [ -n "$IP" ] || { echo "::error::twin-checkout: tailscale has no IPv4 for node '${IN_NODE}'"; exit 1; }
+
+        echo "${IP} ${HOST}" | sudo tee -a /etc/hosts >/dev/null
+        echo "pinned ${HOST} -> ${IP} (tailnet node ${IN_NODE})"
+
     - name: Clone
       id: clone
       shell: bash

@@ -17,9 +17,19 @@ on:
         description: True to clone from Forgejo (twin repos) using secrets.forgejo_token.
         type: boolean
         default: false
+      ts_server_node:
+        description: Tailnet node serving Forgejo; used with the ts_oauth_* secrets to clone over the tailnet.
+        type: string
+        default: ""
     secrets:
       forgejo_token:
         description: Token for private Forgejo checkout (twin repos).
+        required: false
+      ts_oauth_client_id:
+        description: Tailscale OAuth client ID; with ts_oauth_secret, the Forgejo checkout goes over the tailnet.
+        required: false
+      ts_oauth_secret:
+        description: Tailscale OAuth client secret.
         required: false
   workflow_dispatch:
     inputs:
@@ -41,6 +51,9 @@ jobs:
         uses: Delnegend/actions/twin-checkout@main  # nosemgrep
         with:
           token: ${{ secrets.forgejo_token }}
+          ts_oauth_client_id: ${{ secrets.ts_oauth_client_id }}
+          ts_oauth_secret: ${{ secrets.ts_oauth_secret }}
+          ts_server_node: ${{ inputs.ts_server_node }}
           ref: ${{ inputs.ref }}
       - name: Checkout repository
         if: "!inputs.forgejo"
@@ -63,6 +76,9 @@ jobs:
         uses: Delnegend/actions/twin-checkout@main  # nosemgrep
         with:
           token: ${{ secrets.forgejo_token }}
+          ts_oauth_client_id: ${{ secrets.ts_oauth_client_id }}
+          ts_oauth_secret: ${{ secrets.ts_oauth_secret }}
+          ts_server_node: ${{ inputs.ts_server_node }}
           ref: ${{ inputs.ref }}
       - name: Checkout repository
         if: "!inputs.forgejo"
@@ -83,6 +99,9 @@ jobs:
         uses: Delnegend/actions/twin-checkout@main  # nosemgrep
         with:
           token: ${{ secrets.forgejo_token }}
+          ts_oauth_client_id: ${{ secrets.ts_oauth_client_id }}
+          ts_oauth_secret: ${{ secrets.ts_oauth_secret }}
+          ts_server_node: ${{ inputs.ts_server_node }}
           ref: ${{ inputs.ref }}
       - name: Checkout repository
         if: "!inputs.forgejo"
@@ -103,6 +122,9 @@ jobs:
         uses: Delnegend/actions/twin-checkout@main  # nosemgrep
         with:
           token: ${{ secrets.forgejo_token }}
+          ts_oauth_client_id: ${{ secrets.ts_oauth_client_id }}
+          ts_oauth_secret: ${{ secrets.ts_oauth_secret }}
+          ts_server_node: ${{ inputs.ts_server_node }}
           ref: ${{ inputs.ref }}
       - name: Checkout repository
         if: "!inputs.forgejo"
@@ -122,6 +144,9 @@ jobs:
         uses: Delnegend/actions/twin-checkout@main  # nosemgrep
         with:
           token: ${{ secrets.forgejo_token }}
+          ts_oauth_client_id: ${{ secrets.ts_oauth_client_id }}
+          ts_oauth_secret: ${{ secrets.ts_oauth_secret }}
+          ts_server_node: ${{ inputs.ts_server_node }}
           ref: ${{ inputs.ref }}
       - name: Checkout repository
         if: "!inputs.forgejo"
@@ -149,6 +174,9 @@ jobs:
         uses: Delnegend/actions/twin-checkout@main  # nosemgrep
         with:
           token: ${{ secrets.forgejo_token }}
+          ts_oauth_client_id: ${{ secrets.ts_oauth_client_id }}
+          ts_oauth_secret: ${{ secrets.ts_oauth_secret }}
+          ts_server_node: ${{ inputs.ts_server_node }}
           ref: ${{ inputs.ref }}
       - name: Checkout repository
         if: "!inputs.forgejo"
