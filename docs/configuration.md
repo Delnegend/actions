@@ -360,12 +360,15 @@ staging (example configs) and post-build asserts stay in the caller.
 
 ## twin-checkout
 
-Clones a private Forgejo repository onto a GitHub Actions runner using token auth.
+Clones a private Forgejo repository onto a GitHub Actions runner over the tailnet only (no public-internet fallback). The runner joins as an ephemeral `ts_tags` node, pins `ts_server_node` to its tailnet IP in `/etc/hosts`, and clones `http://<ts_server_node>/<repository>.git` with token auth (plain HTTP inside WireGuard). The node must forward port 80 to Forgejo, and the tailnet policy must let `ts_tags` reach it on `tcp:80`.
 
 | Input | Default | Description |
 |---|---|---|
 | `token` | None | Forgejo PAT (pass from the caller; composites cannot read secrets). |
-| `server_url` | `https://git.delnegend.com` | Forgejo instance base URL. |
+| `ts_oauth_client_id` | None (required) | Tailscale OAuth client ID with the writable `auth_keys` scope, tagged `ts_tags`. |
+| `ts_oauth_secret` | None (required) | Tailscale OAuth client secret. |
+| `ts_tags` | `tag:ci` | Tag(s) for the ephemeral node; must match the OAuth client's tags. |
+| `ts_server_node` | `forgejo-tailnet` | Tailnet node name that forwards HTTP to Forgejo. |
 | `repository` | `Delnegend/<repo>` | Forgejo repository path. |
 | `ref` | Remote default branch | Branch, tag, or commit SHA. |
 | `fetch_depth` | `"0"` | Commit history depth. |
@@ -374,6 +377,8 @@ Clones a private Forgejo repository onto a GitHub Actions runner using token aut
 - uses: Delnegend/actions/twin-checkout@<sha> # v1
   with:
     token: ${{ secrets.FORGEJO }}
+    ts_oauth_client_id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+    ts_oauth_secret: ${{ secrets.TS_OAUTH_SECRET }}
     ref: ${{ inputs.ref || 'main' }}
 ```
 

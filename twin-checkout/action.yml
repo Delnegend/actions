@@ -1,7 +1,9 @@
 name: twin-checkout
 description: >-
-  Clone a private Forgejo source repository onto a GitHub Actions runner with token auth.
-  Preserves server URL scheme, retries transient failures, and handles credentials safely.
+  Clone a private Forgejo source repository onto a GitHub Actions runner over the tailnet.
+  Joins as an ephemeral tagged node, clones from the Forgejo tailnet node over HTTP (inside
+  WireGuard) with token auth, retries transient failures, and handles credentials safely.
+  There is no public-internet fallback.
 
 inputs:
   token:
@@ -12,16 +14,8 @@ inputs:
     description: Forgejo repository as owner/name. Defaults to Delnegend/<current-repo-name>.
     required: false
     default: ""
-  server_url:
-    description: Forgejo base URL. Defaults to https://git.delnegend.com.
-    required: false
-    default: https://git.delnegend.com
   ref:
     description: Branch, tag, or SHA to check out. Defaults to remote's default branch.
-    required: false
-    default: ""
-  fj_repo:
-    description: Convenience shortcut for host/owner/name (e.g. git.delnegend.com/Delnegend/ztna-agent).
     required: false
     default: ""
   path:
@@ -50,25 +44,23 @@ inputs:
     default: "5"
   ts_oauth_client_id:
     description: >-
-      Tailscale OAuth client ID. With ts_oauth_secret, joins the tailnet (ephemeral node) before cloning.
-      Pass the secrets from the caller; leave empty to skip Tailscale entirely.
-    required: false
-    default: ""
+      Tailscale OAuth client ID (writable auth_keys scope, tagged ts_tags). Required: pass
+      secrets.TS_OAUTH_CLIENT_ID from the caller.
+    required: true
   ts_oauth_secret:
-    description: Tailscale OAuth client secret (pass secrets.TS_OAUTH_SECRET from the caller).
-    required: false
-    default: ""
+    description: Tailscale OAuth client secret. Required; pass secrets.TS_OAUTH_SECRET from the caller.
+    required: true
   ts_tags:
     description: Tag(s) for the ephemeral node. Must match the tags on the OAuth client.
     required: false
     default: tag:ci
   ts_server_node:
     description: >-
-      Tailnet node (MagicDNS name or IP) that serves Forgejo. When set, the Forgejo hostname is pinned
-      to this node's tailnet IP in /etc/hosts, so TLS and URLs stay unchanged but traffic uses the tailnet.
-      Also pinged after joining so an ACL gap fails loudly.
+      Tailnet node name that forwards plain HTTP on port 80 to Forgejo. The clone URL is
+      http://<node>/<repository>.git; the name is pinned to the node's tailnet IP in /etc/hosts
+      (no MagicDNS needed) and pinged after joining, so a missing ACL grant fails loudly.
     required: false
-    default: ""
+    default: forgejo-tailnet
 
 outputs:
   sha:
@@ -84,8 +76,31 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Check inputs
+      shell: bash
+      env:
+        IN_TOKEN: ${{ inputs.token }}
+        IN_TS_ID: ${{ inputs.ts_oauth_client_id }}
+        IN_TS_SECRET: ${{ inputs.ts_oauth_secret }}
+        IN_NODE: ${{ inputs.ts_server_node }}
+      run: |
+        set -euo pipefail
+        fail=0
+        if [ -z "${IN_TOKEN:-${FORGEJO_TOKEN:-${GITHUB_TOKEN:-}}}" ]; then
+          echo "::error::twin-checkout: no token provided - set the 'token' input from the caller (composite actions cannot read secrets directly)"
+          fail=1
+        fi
+        if [ -z "$IN_TS_ID" ] || [ -z "$IN_TS_SECRET" ]; then
+          echo "::error::twin-checkout: ts_oauth_client_id and ts_oauth_secret are required (cloning only goes over the tailnet)"
+          fail=1
+        fi
+        if ! [[ "$IN_NODE" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
+          echo "::error::twin-checkout: ts_server_node must be a bare tailnet node name, got '${IN_NODE}'"
+          fail=1
+        fi
+        exit "$fail"
+
     - name: Join tailnet
-      if: inputs.ts_oauth_client_id != '' && inputs.ts_oauth_secret != ''
       uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
       with:
         oauth-client-id: ${{ inputs.ts_oauth_client_id }}
@@ -93,39 +108,26 @@ runs:
         tags: ${{ inputs.ts_tags }}
         ping: ${{ inputs.ts_server_node }}
 
-    - name: Route Forgejo through the tailnet
-      if: inputs.ts_oauth_client_id != '' && inputs.ts_oauth_secret != '' && inputs.ts_server_node != ''
+    - name: Pin Forgejo node to its tailnet IP
       shell: bash
       env:
         IN_NODE: ${{ inputs.ts_server_node }}
-        IN_FJ_REPO: ${{ inputs.fj_repo }}
-        IN_SERVER_URL: ${{ inputs.server_url }}
       run: |
         set -euo pipefail
-
-        if [ -n "${IN_FJ_REPO:-}" ]; then
-          FJ="${IN_FJ_REPO#*://}"
-          HOST="${FJ%%/*}"
-        else
-          URL="${IN_SERVER_URL#*://}"
-          HOST="${URL%%/*}"
-        fi
-        HOST="${HOST%%:*}"
 
         IP="$(tailscale ip -4 "$IN_NODE" | head -n 1)"
         [ -n "$IP" ] || { echo "::error::twin-checkout: tailscale has no IPv4 for node '${IN_NODE}'"; exit 1; }
 
-        echo "${IP} ${HOST}" | sudo tee -a /etc/hosts >/dev/null
-        echo "pinned ${HOST} -> ${IP} (tailnet node ${IN_NODE})"
+        echo "${IP} ${IN_NODE}" | sudo tee -a /etc/hosts >/dev/null
+        echo "pinned ${IN_NODE} -> ${IP}"
 
     - name: Clone
       id: clone
       shell: bash
       env:
         IN_TOKEN: ${{ inputs.token }}
-        IN_FJ_REPO: ${{ inputs.fj_repo }}
+        IN_NODE: ${{ inputs.ts_server_node }}
         IN_REPOSITORY: ${{ inputs.repository }}
-        IN_SERVER_URL: ${{ inputs.server_url }}
         IN_REF: ${{ inputs.ref }}
         IN_PATH: ${{ inputs.path }}
         IN_FETCH_DEPTH: ${{ inputs.fetch_depth }}
@@ -142,25 +144,16 @@ runs:
           exit 1
         fi
 
-        if [ -n "${IN_FJ_REPO:-}" ]; then
-          FJ="${IN_FJ_REPO#*://}"
-          SERVER_OVERRIDE="https://${FJ%%/*}"
-          REPO_OVERRIDE="${FJ#*/}"
-        fi
-
-        SERVER="${SERVER_OVERRIDE:-${IN_SERVER_URL:-https://git.delnegend.com}}"
-        SERVER="${SERVER%/}"
         DEFAULT_REPO="Delnegend/${GITHUB_REPOSITORY#*/}"
-        REPOSITORY="${REPO_OVERRIDE:-${IN_REPOSITORY:-$DEFAULT_REPO}}"
+        REPOSITORY="${IN_REPOSITORY:-$DEFAULT_REPO}"
         TARGET="${IN_PATH:-.}"
         REF="${IN_REF:-}"
         DEPTH="${IN_FETCH_DEPTH:-0}"
         RETRIES="${IN_RETRIES:-5}"
 
-        SCHEME="${SERVER%%://*}"
-        REST="${SERVER#*://}"
-        AUTH_URL="${SCHEME}://oauth2:${TOKEN}@${REST}/${REPOSITORY}.git"
-        CLEAN_URL="${SCHEME}://${REST}/${REPOSITORY}.git"
+        # Plain HTTP is fine: the connection runs inside the tailnet's WireGuard tunnel.
+        AUTH_URL="http://oauth2:${TOKEN}@${IN_NODE}/${REPOSITORY}.git"
+        CLEAN_URL="http://${IN_NODE}/${REPOSITORY}.git"
 
         git config --global --add safe.directory "*"
 
